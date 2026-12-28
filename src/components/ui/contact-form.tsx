@@ -11,6 +11,9 @@ import { trackClick } from "../../lib/gtm";
 import { sendGTMEvent } from "@next/third-parties/google";
 import { RECAPTCHA_SECRET_KEY } from "../../lib/site";
 
+const PLATFORM_LEAD_API_URL =
+  "https://api.platformdm.com/v1/api/lead/website/create/sea-mirror-co";
+
 export default function ContactForm() {
   const countryRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -161,14 +164,47 @@ export default function ContactForm() {
         recaptchaToken,
       };
 
-      await fetch("https://hooks.zapier.com/hooks/catch/15977350/uqpeg0q/", {
-        method: "POST",
-        mode: "no-cors",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
+      const platformPayload = {
+        data: {
+          fullName: payload.name,
+          phone: payload.phone,
+          email: payload.email,
         },
-        body: JSON.stringify(payload),
-      });
+      };
+
+      // Send to both destinations; one failing must not block the other.
+      const [zapierResult, platformResult] = await Promise.allSettled([
+        fetch("https://hooks.zapier.com/hooks/catch/15977350/uqpeg0q/", {
+          method: "POST",
+          mode: "no-cors",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: JSON.stringify(payload),
+        }),
+        fetch(PLATFORM_LEAD_API_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(platformPayload),
+        }).then((res) => {
+          if (!res.ok) {
+            throw new Error(`Lead API responded with ${res.status}`);
+          }
+        }),
+      ]);
+
+      if (platformResult.status === "rejected") {
+        console.error("Lead API submission failed:", platformResult.reason);
+      }
+
+      if (
+        zapierResult.status === "rejected" &&
+        platformResult.status === "rejected"
+      ) {
+        throw zapierResult.reason;
+      }
 
       sendGTMEvent({
         event: "generate_lead",
